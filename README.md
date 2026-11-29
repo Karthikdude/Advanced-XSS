@@ -309,30 +309,30 @@ Depends on the sink, but often requires breaking out of strings and objects. In 
 XSS can be categorized based on how the payload is delivered and executed:
 
 ```mermaid
-flowchart TD
-    A[Cross-Site Scripting] --> B[Stored XSS]
-    A --> C[Reflected XSS]
-    A --> D[DOM-Based XSS]
-    A --> E[Blind XSS]
-    A --> F[Mutation XSS]
-    A --> G[LLM-Generated Content XSS]
+flowchart TB
+    XSS{{"Cross-Site Scripting (XSS)"}}
 
-    B -->|"Persists in DB"| B1[Comments]
-    B -->|"Persists in DB"| B2[User Profiles]
-    B -->|"Persists in DB"| B3[Product Reviews]
+    XSS --> S_Grp
+    XSS --> C_Grp
+    XSS --> P_Grp
 
-    C -->|"Reflected in response"| C1[Search Results]
-    C -->|"Reflected in response"| C2[Error Messages]
-    C -->|"Reflected in response"| C3[URL Parameters]
+    subgraph S_Grp ["Storage & Delayed"]
+        direction LR
+        Stored(["Stored"]) --> S1["DB: Comments, Profiles, Reviews"]
+        Blind(["Blind"]) --> B1["Back-Office: Admin Panels, Logs, PDFs"]
+    end
 
-    D -->|"Client-side execution"| D1[Client-side Routing]
-    D -->|"Client-side execution"| D2[DOM Manipulation]
+    subgraph C_Grp ["Immediate & Client"]
+        direction LR
+        Reflected(["Reflected"]) --> R1["Response: Search, Errors, URL Params"]
+        DOM(["DOM-Based"]) --> D1["Client: Routing, Sinks, postMessage"]
+    end
 
-    E -->|"Hidden Execution"| E1[Admin Panels]
-    E -->|"Hidden Execution"| E2[Log Viewers]
-
-    G -->|"AI Output"| G1[Prompt Injection]
-    G -->|"AI Output"| G2[RAG Poisoning]
+    subgraph P_Grp ["Parser & AI"]
+        direction LR
+        mXSS(["Mutation (mXSS)"]) --> M1["Parser Diff: Sanitizers, Re-parsing"]
+        LLM(["LLM-Generated"]) --> L1["AI Output: Prompt Injection, RAG"]
+    end
 ```
 
 ### Reflected XSS
@@ -374,20 +374,29 @@ document.querySelector('#target').insertAdjacentHTML('beforeend', userInput);
 
 ```mermaid
 sequenceDiagram
-    actor A as Attacker
-    participant W as Web Server
+    autonumber
+    actor Attacker
+    participant App as Web Application
     participant DB as Database
-    actor Admin as Admin User
+    actor Admin as Admin Browser
 
-    A->>W: Submit malicious payload
-    W->>DB: Store payload in database
-    Note over A: No immediate feedback
-    Admin->>W: Access admin panel
-    W->>DB: Retrieve data with payload
-    DB->>W: Return data with payload
-    W->>Admin: Display admin panel with payload
-    Note over Admin: Script executes in admin's browser
-    Admin->>A: Callback to attacker server
+    rect rgba(100, 116, 139, 0.12)
+        Note over Attacker, DB: Phase 1 - Injection (No Immediate Feedback)
+        Attacker->>+App: Submit payload (ticket, profile, log)
+        App->>+DB: Store unsanitized input
+        DB-->>-App: Saved
+        App-->>-Attacker: 200 OK (payload not rendered)
+    end
+
+    rect rgba(100, 116, 139, 0.12)
+        Note over App, Admin: Phase 2 - Delayed Execution in Privileged Context
+        Admin->>+App: Open admin panel / support queue
+        App->>+DB: Query stored records
+        DB-->>-App: Return record with payload
+        App-->>-Admin: Render HTML with unescaped payload
+        Note right of Admin: Script executes in admin origin
+        Admin->>Attacker: Out-of-band callback (DOM, URL, tokens)
+    end
 ```
 
 **Key tools for Blind XSS detection:**
@@ -403,20 +412,29 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-    actor A as Attacker
-    participant U as User
-    participant AI as LLM/AI Service
-    participant DB as Vector DB
-    participant W as Web App
+    autonumber
+    actor Attacker
+    participant DB as Vector DB / Context
+    participant LLM as LLM Service
+    participant App as Web App
+    actor User as User Browser
 
-    A->>DB: Inject payload into training/context data
-    U->>W: Ask AI a question
-    W->>AI: Forward user query
-    AI->>DB: Retrieve relevant context (includes payload)
-    DB->>AI: Return poisoned context
-    AI->>W: Generate response with embedded script
-    W->>U: Display AI-generated HTML (unsanitized)
-    Note over U: Script executes in user's browser
+    rect rgba(100, 116, 139, 0.12)
+        Note over Attacker, DB: Phase 1 - Context Poisoning
+        Attacker->>DB: Inject malicious instructions into RAG / context data
+    end
+
+    rect rgba(100, 116, 139, 0.12)
+        Note over DB, User: Phase 2 - Retrieval & Unsanitized Rendering
+        User->>+App: Submit prompt / query
+        App->>+LLM: Forward user query
+        LLM->>+DB: Retrieve relevant context
+        DB-->>-LLM: Return poisoned context
+        LLM-->>-App: Generate Markdown/HTML with embedded script
+        App-->>-User: Render LLM output without sanitization
+        Note right of User: Script executes in user origin
+        User->>Attacker: Exfiltrate data or trigger actions
+    end
 ```
 
 **Mental model:** Treat model output as **untrusted user input**, no matter how trusted the model is. The model is a confused deputy that can be steered by anything in its context window.
